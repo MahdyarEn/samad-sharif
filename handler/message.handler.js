@@ -1,7 +1,18 @@
 import { isBadCredentials, isInvalidCaptcha, loginUser } from "../api/services.js";
 import config from "../config.js";
-import { getUser, saveSession, setAdminAccessToken, setAdminRefreshToken } from "../db/index.js";
-import { adminLoginKeyboard, backKeyboard, buildHomeKeyboard, buildWelcomeMessage, isPriorityUser, sendLoginCaptcha, sendRichMessage } from "../utils/index.js";
+import { getUser, getWeekFoodDays, saveSession, setAdminAccessToken, setAdminRefreshToken } from "../db/index.js";
+import {
+  adminLoginKeyboard,
+  backKeyboard,
+  buildHomeKeyboard,
+  buildWeekPickKeyboard,
+  buildWeekPickText,
+  buildWelcomeMessage,
+  getWeekPickMenu,
+  isPriorityUser,
+  sendLoginCaptcha,
+  sendRichMessage,
+} from "../utils/index.js";
 
 export default async function handleMessage(bot, msg, pool, userState) {
   try {
@@ -49,6 +60,27 @@ export default async function handleMessage(bot, msg, pool, userState) {
           reply_markup: buildHomeKeyboard(!!user?.username),
         });
         break;
+
+      //  opens the weekly pick section
+      case /^\/start weekpick$/i.test(text): {
+        if (!user?.username) {
+          await bot.sendMessage(fromId, `<tg-emoji emoji-id="5879813604068298387">⭕️</tg-emoji> برای انتخاب غذای هفتگی ابتدا وارد سامانه سماد شوید.`, {
+            reply_markup: buildHomeKeyboard(false),
+            parse_mode: "HTML",
+          });
+          return;
+        }
+        const menu = await getWeekPickMenu(pool);
+        if (menu.locked || !menu.foods.length) {
+          const reason = menu.locked ? "رزرو هفته بعد باز شده و انتخاب غذای هفتگی بسته است." : "لیست غذاهای هفته بعد هنوز در سماد مشخص نشده است.";
+          await bot.sendMessage(fromId, `<tg-emoji emoji-id="5879501875341955281">ℹ️</tg-emoji> ${reason}`, { reply_markup: buildHomeKeyboard(true), parse_mode: "HTML" });
+          return;
+        }
+        userState.set(fromId, { weekMenu: menu });
+        const picks = getWeekFoodDays(user, menu.week);
+        await bot.sendMessage(fromId, buildWeekPickText(menu.week, picks), { reply_markup: buildWeekPickKeyboard(menu.foods, picks), parse_mode: "HTML" });
+        return;
+      }
     }
 
     const state = userState.get(fromId);

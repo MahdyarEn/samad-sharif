@@ -5,9 +5,11 @@ import {
   getAdminAccessToken,
   getAdminRefreshToken,
   getFullyOpenWeek,
+  getWeekMenuCache,
   saveSession,
   setAdminAccessToken,
   setAdminRefreshToken,
+  setWeekMenuCache,
 } from "../db/index.js";
 import crypto from "crypto";
 import * as jalaali from "jalaali-js";
@@ -454,13 +456,23 @@ export async function isWeekPickLocked(pool, weekStartDate) {
   return String((await getFullyOpenWeek(pool))?.week || "").slice(0, 10) === String(weekStartDate).slice(0, 10);
 }
 
+// the scheduler refreshes this cache on every check, so samad is only asked when it is missing
 export async function getWeekPickMenu(pool) {
   const week = getNextSaturday();
   if (await isWeekPickLocked(pool, week)) return { week, locked: true, foods: [] };
-  const token = await getSamadAccessToken(pool);
-  const bySelf = token ? await fetchAllSelvesWeekPrograms(token, week) : {};
-  if (isWeekFullyOpen(bySelf)) return { week, locked: true, foods: [] };
-  return { week, locked: false, foods: buildWeekMenuFoods(bySelf) };
+  let cache = await getWeekMenuCache(pool);
+  if (String(cache?.week).slice(0, 10) !== week.slice(0, 10)) {
+    const token = await getSamadAccessToken(pool);
+    if (!token) return { week, locked: false, foods: [] };
+    cache = await cacheWeekMenu(pool, week, await fetchAllSelvesWeekPrograms(token, week));
+  }
+  return { week, locked: cache.locked, foods: cache.locked ? [] : cache.foods };
+}
+
+export async function cacheWeekMenu(pool, weekStartDate, bySelf) {
+  const cache = { week: weekStartDate, locked: isWeekFullyOpen(bySelf), foods: buildWeekMenuFoods(bySelf) };
+  await setWeekMenuCache(pool, cache);
+  return cache;
 }
 
 export function buildFoodMenuKeyboard() {
@@ -639,13 +651,6 @@ export function getVisibleDaySet(apiData) {
       .filter((p) => p?.hideInPanel === false && p?.dayTranslated)
       .map((p) => p.dayTranslated),
   );
-}
-
-export function getVisibleDaysFa(apiData) {
-  const dayTitle = Object.fromEntries(DAYS.map((d) => [d.english, d.title]));
-  const order = DAYS.map((d) => d.english);
-  const seen = getVisibleDaySet(apiData);
-  return order.filter((en) => seen.has(en)).map((en) => dayTitle[en]);
 }
 
 const ALLOWED_WAIT_SELF_IDS = new Set(SAMAD_SELVES.map((s) => s.id));

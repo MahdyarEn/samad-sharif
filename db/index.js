@@ -90,7 +90,7 @@ export async function saveDays(pool, userId, days) {
 
 export async function getLoggedInUsers(pool) {
   const [rows] = await pool.query(`
-SELECT id, username, password, access_token, refresh_token, auto_reserve, force_reserve, wait_selves, food_priority, days
+SELECT id, username, password, access_token, refresh_token, auto_reserve, force_reserve, wait_selves, food_priority, days, DATE_FORMAT(last_checked_program, '%Y-%m-%d') AS last_checked_program
 FROM users
 WHERE username IS NOT NULL
   AND username <> ''
@@ -283,6 +283,38 @@ export async function setChannelWeekMenuState(pool, weekStartDate, { messageId, 
       }),
     ],
   );
+}
+
+export async function getWeekPickNotified(pool, weekStartDate, key = "week_pick_notified") {
+  const [rows] = await pool.query("SELECT value FROM system_state WHERE `key` = ?", [key]);
+  const parsed = parseJson(rows[0]?.value, null);
+  return new Set(sameWeekKey(parsed?.week, weekStartDate) ? parsed.ids : []);
+}
+
+export async function setWeekPickNotified(pool, weekStartDate, ids, key = "week_pick_notified") {
+  await pool.query("REPLACE INTO system_state (`key`, value) VALUES (?, ?)", [key, JSON.stringify({ week: weekStartDate, ids })]);
+}
+
+export async function isChannelWeekPickPosted(pool, weekStartDate) {
+  const [rows] = await pool.query(`SELECT value FROM system_state WHERE \`key\`='channel_week_pick_post'`);
+  return sameWeekKey(rows[0]?.value, weekStartDate);
+}
+
+export async function setChannelWeekPickPosted(pool, weekStartDate) {
+  await pool.query(
+    `REPLACE INTO system_state (\`key\`, value)
+     VALUES ('channel_week_pick_post', ?)`,
+    [weekStartDate]
+  );
+}
+
+export async function getWeekMenuCache(pool) {
+  const [rows] = await pool.query("SELECT value FROM system_state WHERE `key` = 'week_pick_menu'");
+  return parseJson(rows[0]?.value, null);
+}
+
+export async function setWeekMenuCache(pool, cache) {
+  await pool.query("REPLACE INTO system_state (`key`, value) VALUES ('week_pick_menu', ?)", [JSON.stringify(cache)]);
 }
 
 export async function getAdminAccessToken(pool) {

@@ -5,14 +5,21 @@ import {
   getChannelNotifyState,
   getChannelWeekMenuState,
   getFullyOpenWeek,
+  getLoggedInUsers,
+  getWeekPickNotified,
+  isChannelWeekPickPosted,
+  setChannelWeekPickPosted,
   setChannelNotifyState,
   setChannelWeekMenuState,
   setFullyOpenWeek,
   setLastReservedWeek,
+  setWeekPickNotified,
 } from "../db/index.js";
 import { reserveForUsers } from "./reserver.js";
 import {
   buildWeekMenuFingerprint,
+  cacheWeekMenu,
+  DAYS,
   buildWeekMenuRichMessage,
   editRichMessage,
   fetchAllSelvesWeekPrograms,
@@ -20,17 +27,19 @@ import {
   getNextSaturday,
   getSamadAccessToken,
   getSelvesWithProgram,
-  getVisibleDaysFa,
-  isSelfOpenedInPanel,
   isWeekFullyOpen,
+  isWeekPickLocked,
+  normalizeArray,
+  normalizeWaitSelves,
   SAMAD_SELVES,
   sendRichMessage,
 } from "../utils/index.js";
-import { getSelfWeekPrograms } from "../api/services.js";
 import { checkUserSessions, runWeeklyReminders } from "./reminders.js";
 import config from "../config.js";
 
 let running = false;
+// check every minute while selves are opening one by one
+let fastMode = false;
 
 function channelText(html) {
   return String(html).replace(/<tg-emoji emoji-id="[^"]*">([\s\S]*?)<\/tg-emoji>/gi, "$1");
@@ -51,25 +60,17 @@ function withEditTime(text, { rich = false } = {}) {
   return `${String(text).trimEnd()}\n\n<i>آخرین ویرایش: ${time}</i>`;
 }
 
-async function fetchSelfStatuses(adminToken, weekStartDate) {
-  const statuses = [];
-  for (const self of SAMAD_SELVES) {
-    try {
-      const res = await getSelfWeekPrograms(adminToken, weekStartDate, self.id);
-      const open = res?.status === 200 && isSelfOpenedInPanel(res.data);
-      const daysFa = open ? getVisibleDaysFa(res.data) : [];
-      statuses.push({ self, open, daysFa });
-    } catch (e) {
-      console.error("[CRON] fetch self failed:", self.id, e.message);
-      statuses.push({ self, open: false, daysFa: [] });
-    }
-  }
-  return statuses;
+function getSelfStatuses(bySelf) {
+  return SAMAD_SELVES.map((self) => {
+    const visible = (bySelf[self.id] || []).filter((p) => p?.hideInPanel === false);
+    const days = new Set(visible.map((p) => p.dayTranslated));
+    return { self, open: visible.length > 0, hasProgram: (bySelf[self.id] || []).length > 0, daysFa: DAYS.filter((d) => days.has(d.english)).map((d) => d.title) };
+  });
 }
 
 function buildWeekSummaryText(weekFa, statuses, botUsername) {
-  const lines = statuses.map(({ self, open, daysFa }) => {
-    if (!open) return `• ${self.title}: برنامه غذایی نیست ❌`;
+  const lines = statuses.map(({ self, open, hasProgram, daysFa }) => {
+    if (!open) return hasProgram ? `• ${self.title}: هنوز باز نشده ⏳` : `• ${self.title}: برنامه غذایی ثبت نشده ❌`;
     return `• ${self.title}: باز ✅ (${daysFa.length} روز)`;
   });
 
@@ -115,15 +116,101 @@ function countsChanged(prev, next) {
   return false;
 }
 
+const WEEK_PICK_READY_MSG = `<tg-emoji emoji-id="6039630677182254664">📂</tg-emoji> <b>برنامه غذایی هفته بعد مشخص شد</b>
+
+برنامه غذایی سلف‌هایی که در تنظیمات انتخاب کرده‌اید، برای روزهای رزرو شما در سماد مشخص شده است.
+
+برای رزرو دقیق‌تر، می‌توانید مشخص کنید برای هر روز هفته دقیقا چه غذایی رزرو شود. در این صورت برای آن روز فقط همان غذا رزرو می‌شود.
+
+<tg-emoji emoji-id="5470177992950946662">👇</tg-emoji> برای انتخاب، دکمه زیر را بزنید.`;
+
+const WEEK_PICK_COMPLETE_MSG = `<tg-emoji emoji-id="6039630677182254664">📂</tg-emoji> <b>برنامه غذایی کل هفته بعد کامل شد</b>
+
+برنامه غذایی همه سلف‌ها برای هفته بعد در سماد مشخص شده است.
+
+می‌توانید برای هر روز هفته دقیقا مشخص کنید چه غذایی رزرو شود، و اگر قبلا انتخاب کرده‌اید، انتخاب‌های خود را بررسی کنید یا تغییر دهید.
+
+<tg-emoji emoji-id="5470177992950946662">👇</tg-emoji> برای انتخاب یا بررسی، دکمه زیر را بزنید.`;
+
+const WEEK_PICK_KEYBOARD = {
+  inline_keyboard: [[{ text: "رزرو هفتگی (غذای مشخص هر روز)", callback_data: "WEEK_MENU", icon_custom_emoji_id: "5431897022456145283" }]],
+};
+
+// every wait self has next week's menu on each of the user's reserve days
+function isUserMenuReady(user, bySelf) {
+  const days = normalizeArray(user.days).map((d) => d?.english).filter(Boolean);
+  return normalizeWaitSelves(user.wait_selves).every((id) => {
+    const programs = bySelf[id] || [];
+    return days.length ? days.every((day) => programs.some((p) => p.dayTranslated === day)) : programs.length > 0;
+  });
+}
+
+// once a week: a message when the user's menu is ready, and one when the whole week's menu is complete
+async function notifyWeekPickUsers(bot, bySelf, pool) {
+  const weekStartDate = getNextSaturday();
+  if (await isWeekPickLocked(pool, weekStartDate)) return;
+
+  const ready = await getWeekPickNotified(pool, weekStartDate);
+  const complete = await getWeekPickNotified(pool, weekStartDate, "week_pick_complete_notified");
+  // users whose next week is already reserved do not need these messages
+  const users = (await getLoggedInUsers(pool)).filter((u) => !complete.has(u.id) && !sameWeek(u.last_checked_program, weekStartDate));
+  if (!users.length) return;
+
+  if (isWeekFullyOpen(bySelf)) return;
+  const menuComplete = getSelvesWithProgram(bySelf).length === SAMAD_SELVES.length;
+
+  let sent = 0;
+  for (const user of users) {
+    if (!menuComplete && (ready.has(user.id) || !isUserMenuReady(user, bySelf))) continue;
+    const text = menuComplete ? WEEK_PICK_COMPLETE_MSG : WEEK_PICK_READY_MSG;
+    await bot.sendMessage(user.id, text, { reply_markup: WEEK_PICK_KEYBOARD, parse_mode: "HTML" }).catch((e) => console.error("[WEEK_PICK] notify failed", user.id, e.message));
+    ready.add(user.id);
+    if (menuComplete) complete.add(user.id);
+    sent++;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (sent) {
+    await setWeekPickNotified(pool, weekStartDate, [...ready]);
+    if (menuComplete) await setWeekPickNotified(pool, weekStartDate, [...complete], "week_pick_complete_notified");
+    console.log(`[WEEK_PICK] notified users: ${sent} (${menuComplete ? "complete" : "ready"})`);
+  }
+}
+
+// once the channel week menu covers every self, invite users to pick a food per day
+async function postWeekPickInvite(bot, bySelf, pool) {
+  if (!config.CHANNEL_ID) return;
+  const weekStartDate = getNextSaturday();
+  if (await isChannelWeekPickPosted(pool, weekStartDate)) return;
+  if (await isWeekPickLocked(pool, weekStartDate)) return;
+
+  if (getSelvesWithProgram(bySelf).length < SAMAD_SELVES.length || isWeekFullyOpen(bySelf)) return;
+
+  const { username } = await bot.getMe();
+  await bot.sendMessage(
+    config.CHANNEL_ID,
+    `📋 <b>برنامه غذایی تمامی سلف‌ها در هفته بعد کامل شد</b>
+
+درصورتیکه قبلا انتخاب خود را کردید میتوانید انتخاب خود را بررسی کنید یا تغییر دهید.
+(می‌توانید دقیقا انتخاب کنید کدام غذا برای چه روزی رزرو شود.)
+
+👇 برای انتخاب غذای هر روز، دکمه زیر را بزنید.`,
+    {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "انتخاب غذای هفتگی", url: `https://t.me/${username}?start=weekpick` }]] },
+    },
+  );
+  await setChannelWeekPickPosted(pool, weekStartDate);
+  console.log("[CRON] week pick invite posted ✅", weekStartDate);
+}
+
 // channel week menu
-async function syncChannelWeekMenu(bot, adminToken, pool) {
+async function syncChannelWeekMenu(bot, bySelf, pool) {
   if (!config.CHANNEL_ID) {
     console.log("[CRON] CHANNEL_ID not set, skip week menu");
     return;
   }
 
   const weekStartDate = getNextSaturday();
-  const bySelf = await fetchAllSelvesWeekPrograms(adminToken, weekStartDate);
   const withProgram = getSelvesWithProgram(bySelf);
   const selfCount = withProgram.length;
   const fingerprint = buildWeekMenuFingerprint(bySelf);
@@ -179,7 +266,7 @@ async function syncChannelWeekMenu(bot, adminToken, pool) {
   }
 }
 
-async function notifyNewlyOpenedSelves(bot, adminToken, pool) {
+async function notifyNewlyOpenedSelves(bot, bySelf, pool) {
   if (!config.CHANNEL_ID) {
     console.log("[CRON] CHANNEL_ID not set, skip channel notify");
     return;
@@ -201,7 +288,7 @@ async function notifyNewlyOpenedSelves(bot, adminToken, pool) {
     return;
   }
 
-  const statuses = await fetchSelfStatuses(adminToken, weekStartDate);
+  const statuses = getSelfStatuses(bySelf);
   const opened = statuses.filter((s) => s.open);
   if (!opened.length) {
     console.log("[CRON] no self open in panel yet");
@@ -336,10 +423,9 @@ export function startAutoReserve(pool, bot) {
     { timezone: "Asia/Tehran" },
   );
 
-  // every 5 minutes
-
-  cron.schedule("*/5 * * * *", async () => {
-    console.log("[CRON] tick", new Date().toISOString());
+  cron.schedule("* * * * *", async () => {
+    if (!fastMode && new Date().getMinutes() % 5 !== 0) return;
+    console.log("[CRON] tick", new Date().toISOString(), fastMode ? "(fast)" : "");
 
     if (running) {
       console.log("[CRON] already running, skip");
@@ -351,6 +437,7 @@ export function startAutoReserve(pool, bot) {
       const nextWeek = getNextSaturday();
       const fullyOpen = await getFullyOpenWeek(pool);
       if (sameWeek(fullyOpen?.week, nextWeek) && fullyOpen.settled) {
+        fastMode = false;
         console.log("[CRON] week fully open, skip until saturday");
         return;
       }
@@ -361,12 +448,18 @@ export function startAutoReserve(pool, bot) {
         return;
       }
 
-      await syncChannelWeekMenu(bot, adminToken, pool);
-      await notifyNewlyOpenedSelves(bot, adminToken, pool);
+      // fetch next week once per check and share it, also caching it for the weekly pick section
+      const nextBySelf = await fetchAllSelvesWeekPrograms(adminToken, nextWeek);
+      await cacheWeekMenu(pool, nextWeek, nextBySelf);
+      await syncChannelWeekMenu(bot, nextBySelf, pool);
+      await postWeekPickInvite(bot, nextBySelf, pool).catch((e) => console.error("[CRON] week pick invite error:", e.message));
+      await notifyNewlyOpenedSelves(bot, nextBySelf, pool);
+      await notifyWeekPickUsers(bot, nextBySelf, pool).catch((e) => console.error("[WEEK_PICK] error:", e.message));
 
       const result = await checkNewWeek(pool, adminToken);
 
       if (!result) {
+        fastMode = false;
         console.log("[CRON] no ready week for reserve yet");
         return;
       }
@@ -383,10 +476,21 @@ export function startAutoReserve(pool, bot) {
 
       console.log("[CRON] reservation done ✅");
 
-      if (!sameWeek(fullyOpen?.week, nextWeek) && isWeekFullyOpen(await fetchAllSelvesWeekPrograms(adminToken, nextWeek))) {
+      const wasFullyOpen = sameWeek(fullyOpen?.week, nextWeek);
+      let isFullyOpen = wasFullyOpen;
+      if (!wasFullyOpen) {
+        const latest = await fetchAllSelvesWeekPrograms(adminToken, nextWeek);
+        await cacheWeekMenu(pool, nextWeek, latest);
+        isFullyOpen = isWeekFullyOpen(latest);
+      }
+      if (isFullyOpen && !wasFullyOpen) {
         await setFullyOpenWeek(pool, nextWeek);
         console.log("[CRON] week fully open ✅", nextWeek);
       }
+
+      const nextFastMode = sameWeek(result.weekStartDate, nextWeek) && !isFullyOpen;
+      if (nextFastMode !== fastMode) console.log(`[CRON] fast mode ${nextFastMode ? "on" : "off"}`);
+      fastMode = nextFastMode;
     } catch (e) {
       console.error("[CRON] error:", e);
     } finally {

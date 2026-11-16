@@ -8,7 +8,7 @@ export function isDailyMenuTime(now) {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tehran", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
   const minutes = Number(parts.find((p) => p.type === "hour").value) * 60 + Number(parts.find((p) => p.type === "minute").value);
-  return day !== 4 && day !== 5 && minutes >= 630;
+  return day !== 4 && day !== 5 && minutes >= 585;
 }
 
 export function createDailyMenuTick(pool, bot, { channelId = config.CHANNEL_ID, fetchMenu = fetchDailyMenu, send = sendRichMessage, clock = () => new Date() } = {}) {
@@ -44,6 +44,6 @@ export function createDailyMenuTick(pool, bot, { channelId = config.CHANNEL_ID, 
 
 export function startDailyMenu(pool, bot) {
   const tick = createDailyMenuTick(pool, bot);
-  // First attempt at 10:30 Tehran; retry every five minutes until sent today.
+  // First attempt at 9:45 Tehran; retry every five minutes until sent today.
   return cron.schedule("*/5 * * * *", () => tick(), { timezone: "Asia/Tehran" });
 }
