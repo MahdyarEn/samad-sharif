@@ -228,6 +228,11 @@ export const FOODS = [
   { id: 160, title: "کلاب تن ماهی دبل(کلانا)", price: 30000 },
   { id: 161, title: "پنینی چند فله مرغ دودی(کلانا)", price: 45000 },
   { id: 162, title: "رپ الویه(کلانا)", price: 5000 },
+
+  { id: 163, title: "زرشک پلو با مرغ(آکیم)", price: 45000, selfId: 30 },
+  { id: 164, title: "چیکن استراگانف(آکیم)", price: 55000, selfId: 30 },
+  { id: 165, title: "سبزی پلو با ماهی(آکیم)", price: 163000, selfId: 30 },
+  { id: 166, title: "چلو کباب کوبیده(آکیم)", price: 95000, selfId: 30 },
 ];
 
 export function normalizeFoodName(name) {
@@ -246,6 +251,7 @@ export const FOOD_CATEGORIES = [
   { id: "clean", title: "کلین‌فود", icon_custom_emoji_id: "5328065681269203890" },
   { id: "central_takeaway", title: "کاله پردیس مرکزی (بیرون‌بر)", icon_custom_emoji_id: "5328111877937438773" },
   { id: "north_takeaway", title: "کاله پردیس شمالی (بیرون‌بر)", icon_custom_emoji_id: "5328111877937438773" },
+  { id: "laleh", title: "رستوران آزاد (سالن لاله)", icon_custom_emoji_id: "5359678839591018693" },
 ];
 
 export const SAMAD_SELVES = [
@@ -256,6 +262,7 @@ export const SAMAD_SELVES = [
   { id: 25, key: "unifood", title: "یونی‌فود", categoryIds: ["unifood"] },
   { id: 20, key: "central_takeaway", title: "کاله پردیس مرکزی (بیرون‌بر)", categoryIds: ["central_takeaway"] },
   { id: 21, key: "north_takeaway", title: "کاله پردیس شمالی (بیرون‌بر)", categoryIds: ["north_takeaway"] },
+  { id: 30, key: "laleh", title: "رستوران آزاد (سالن لاله)", categoryIds: ["laleh"] },
 ];
 
 export function getMainSelfId(gender) {
@@ -280,6 +287,7 @@ export function getFoodCategory(title = "", selfId) {
   if (Number(selfId) === 20) return FOOD_CATEGORIES.find((c) => c.id === "central_takeaway");
   if (Number(selfId) === 21) return FOOD_CATEGORIES.find((c) => c.id === "north_takeaway");
   const t = normalizeFoodName(title);
+  if (Number(selfId) === 30 || /آکیم/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "laleh");
   if (/یونیفود|یونی\s*فود/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "unifood");
   if (/کلینفود|کلین\s*فود/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "clean");
   if (/فستفود\s*شریف|فست\s*فود\s*شریف/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "sharifi");
@@ -929,7 +937,7 @@ export function buildWelcomeMessage(isPriority) {
   return `<h2>سلام</h2>
 <p>به ربات رزرو خودکار غذای سامانه سماد (ویژه دانشجویان دانشگاه صنعتی شریف) خوش آمدید</p>
 <p>این ربات امکان رزرو خودکار غذای سلف را مطابق با ترجیحات شما فراهم می‌کند.</p>
-<p><tg-emoji emoji-id="5427009714745517609">✅</tg-emoji> سلف‌های پشتیبانی‌شده: سلف مرکزی، کاله، یونی‌فود، کلانا، فست‌فود شریف، کلین‌فود، کاله پردیس مرکزی بیرون‌بر و کاله پردیس شمالی بیرون‌بر.</p>
+<p><tg-emoji emoji-id="5427009714745517609">✅</tg-emoji> سلف‌های پشتیبانی‌شده: سلف مرکزی، کاله، یونی‌فود، کلانا، فست‌فود شریف، کلین‌فود، کاله پردیس مرکزی بیرون‌بر، کاله پردیس شمالی بیرون‌بر و رستوران آزاد (سالن لاله).</p>
 <p><tg-emoji emoji-id="5226512880362332956">📖</tg-emoji> <b>مراحل فعال‌سازی رزرو خودکار:</b></p>
 <ul>
 <li>انتخاب حداقل یک غذا</li>

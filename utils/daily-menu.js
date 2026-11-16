@@ -9,6 +9,7 @@ export const DAILY_MENU_SELVES = [
   { id: 24, title: "کلانا" },
   { id: 20, title: "کاله پردیس مرکزی (بیرون‌بر)" },
   { id: 21, title: "کاله پردیس شمالی (بیرون‌بر)" },
+  { id: 30, title: "رستوران آزاد (سالن لاله)" },
 ];
 
 const escapeHtml = (value) =>
@@ -79,7 +80,8 @@ export async function fetchDailyMenu(pool, now = new Date(), bot) {
     DAILY_MENU_SELVES.map(async (self) => {
       try {
         const res = await getSelfWeekPrograms(token, weekStartDate, self.id, { timeout: 20000 });
-        bySelf[self.id] = res.status === 200 && Array.isArray(res.data?.payload?.selfWeekPrograms) ? flattenWeekPrograms(res.data) : null;
+        // samad answers 400 when a self has no menu for the week
+        bySelf[self.id] = res.status === 400 ? [] : res.status === 200 && Array.isArray(res.data?.payload?.selfWeekPrograms) ? flattenWeekPrograms(res.data) : null;
       } catch {
         bySelf[self.id] = null;
       }

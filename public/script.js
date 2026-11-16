@@ -39,7 +39,7 @@ function webIcon(name, size = 18) {
     leaf: '<path d="M20 3C8 1 1 9 6 16s17 2 14-13ZM5 21 16 9M10 15v-5M10 15h5"/>',
     store: '<path d="M4 10v11h16V10M3 10l2-7h14l2 7M3 10c0 3 5 3 5 0 0 3 8 3 8 0 0 3 5 3 5 0M9 21v-7h6v7"/>',
   };
-  const key = { kaleh: "bag", central_takeaway: "bag", north_takeaway: "bag", unifood: "sandwich", kalana: "sandwich", sharifi: "store", clean: "leaf" }[name] || name;
+  const key = { kaleh: "bag", central_takeaway: "bag", north_takeaway: "bag", laleh: "store", unifood: "sandwich", kalana: "sandwich", sharifi: "store", clean: "leaf" }[name] || name;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="shrink-0">${paths[key] || paths.self}</svg>`;
 }
 
@@ -73,6 +73,7 @@ const SAMAD_SELVES = [
   { id: 25, title: "یونی‌فود" },
   { id: 20, title: "کاله پردیس مرکزی (بیرون‌بر)" },
   { id: 21, title: "کاله پردیس شمالی (بیرون‌بر)" },
+  { id: 30, title: "رستوران آزاد (سالن لاله)" },
 ];
 
 const FOOD_CATEGORIES = [
@@ -84,6 +85,7 @@ const FOOD_CATEGORIES = [
   { id: "clean", title: "کلین‌فود" },
   { id: "central_takeaway", title: "کاله پردیس مرکزی (بیرون‌بر)" },
   { id: "north_takeaway", title: "کاله پردیس شمالی (بیرون‌بر)" },
+  { id: "laleh", title: "رستوران آزاد (سالن لاله)" },
 ];
 
 function getFoodCategory(title = "", selfId) {
@@ -93,6 +95,7 @@ function getFoodCategory(title = "", selfId) {
     .replace(/\u200c/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  if (Number(selfId) === 30 || /آکیم/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "laleh");
   if (/یونیفود|یونی\s*فود/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "unifood");
   if (/کلینفود|کلین\s*فود/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "clean");
   if (/فستفود\s*شریف|فست\s*فود\s*شریف/.test(t)) return FOOD_CATEGORIES.find((c) => c.id === "sharifi");
