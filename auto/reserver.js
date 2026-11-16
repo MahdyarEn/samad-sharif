@@ -76,6 +76,7 @@ async function detectUserGender(token) {
 
 async function fetchProgramsBySelf(token, weekStartDate, gender) {
   const bySelf = {};
+  const hiddenDays = new Set();
   for (const selfId of getReserveSelfIds(gender)) {
     const res = await getSelfWeekPrograms(token, weekStartDate, selfId);
     if (isInvalidToken(res?.data)) {
@@ -83,11 +84,11 @@ async function fetchProgramsBySelf(token, weekStartDate, gender) {
       err.code = "INVALID_TOKEN";
       throw err;
     }
-    bySelf[selfId] = flattenWeekPrograms(res?.data)
-      .filter((p) => p.hideInPanel === false)
-      .map((p) => ({ ...p, selfId }));
+    const programs = flattenWeekPrograms(res?.data);
+    for (const p of programs) if (p.hideInPanel !== false) hiddenDays.add(`${selfId}:${p.dayTranslated}`);
+    bySelf[selfId] = programs.filter((p) => p.hideInPanel === false).map((p) => ({ ...p, selfId }));
   }
-  return bySelf;
+  return { bySelf, hiddenDays };
 }
 
 async function reserveForUser(user, weekStartDate, pool, bot, waitSelvesReady = true) {
@@ -96,9 +97,10 @@ async function reserveForUser(user, weekStartDate, pool, bot, waitSelvesReady = 
   try {
     let gender = user.gender;
     let bySelf;
+    let hiddenDays;
     try {
       if (!gender) gender = await detectUserGender(user?.access_token);
-      bySelf = await fetchProgramsBySelf(user?.access_token, weekStartDate, gender);
+      ({ bySelf, hiddenDays } = await fetchProgramsBySelf(user?.access_token, weekStartDate, gender));
     } catch (e) {
       if (e.code !== "INVALID_TOKEN") throw e;
 
@@ -106,7 +108,7 @@ async function reserveForUser(user, weekStartDate, pool, bot, waitSelvesReady = 
       if (!renewed.ok) return;
       gender = await detectUserGender(renewed.token);
       user.gender = gender;
-      bySelf = await fetchProgramsBySelf(renewed.token, weekStartDate, gender);
+      ({ bySelf, hiddenDays } = await fetchProgramsBySelf(renewed.token, weekStartDate, gender));
     }
 
     const allPrograms = Object.values(bySelf).flat();
@@ -135,6 +137,12 @@ async function reserveForUser(user, weekStartDate, pool, bot, waitSelvesReady = 
       const dayProgramsAll = (weekFood ? bySelf[weekSelfId] || [] : allPrograms).filter((p) => p.dayTranslated === day.english);
       if (dayProgramsAll.length === 0) {
         console.log(`[RESERVE] user=${user.id} day=${day.title} not open yet, retry later`);
+        continue;
+      }
+      // samad opens a day's foods gradually, so wait while the picked food may still be hidden
+      const weekFoodVisible = weekFood && dayProgramsAll.some((p) => normalizeFoodName(p.foodName) === normalizeFoodName(weekFood.title));
+      if (weekFood && !weekFoodVisible && hiddenDays.has(`${weekSelfId}:${day.english}`)) {
+        console.log(`[RESERVE] user=${user.id} day=${day.title} week food still hidden, retry later`);
         continue;
       }
 
