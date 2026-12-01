@@ -7,8 +7,8 @@ export function sameWeek(a, b) {
   return String(a).slice(0, 10) === String(b).slice(0, 10);
 }
 
-export async function checkNewWeek(pool, adminToken) {
-  const nextWeekStart = getNextSaturday();
+export async function checkNewWeek(pool, adminToken, now = new Date()) {
+  const nextWeekStart = getNextSaturday(now);
   const lastReservedWeek = await getLastReservedWeek(pool);
 
   if (await hasOpenSelf(adminToken, nextWeekStart)) {
@@ -16,15 +16,6 @@ export async function checkNewWeek(pool, adminToken) {
       weekStartDate: nextWeekStart,
       isNewWeek: !sameWeek(lastReservedWeek, nextWeekStart),
     };
-  }
-
-  if (lastReservedWeek) {
-    if (await hasOpenSelf(adminToken, lastReservedWeek)) {
-      return {
-        weekStartDate: lastReservedWeek,
-        isNewWeek: false,
-      };
-    }
   }
 
   return null;

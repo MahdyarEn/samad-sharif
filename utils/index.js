@@ -540,11 +540,13 @@ export function buildWeekDayKeyboard(day, foods, pick) {
   return { inline_keyboard: rows };
 }
 
-export function getNextSaturday() {
-  const now = new Date();
-  const day = now.getUTCDay();
+export function getNextSaturday(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const part = (type) => Number(parts.find((p) => p.type === type).value);
+  const today = new Date(Date.UTC(part("year"), part("month") - 1, part("day")));
+  const day = today.getUTCDay();
   const diff = (6 - day + 7) % 7 || 7;
-  const saturday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diff));
+  const saturday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + diff));
   return `${saturday.getUTCFullYear()}-${String(saturday.getUTCMonth() + 1).padStart(2, "0")}-${String(saturday.getUTCDate()).padStart(2, "0")}+00:00:00`;
 }
 
